@@ -14,3 +14,4 @@ test-ledger
 .venv/
 __pycache__/
 *.pyc
+worker_wallet.json

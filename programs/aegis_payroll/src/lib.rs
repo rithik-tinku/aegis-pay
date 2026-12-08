@@ -12,10 +12,12 @@ pub mod aegis_payroll {
         ctx: Context<CreateStream>,
         stream_id: u64,
         amount_lamports: u64,
+        start_timestamp: i64,
         unlock_timestamp: i64,
         crash_threshold_bps: u16,
     ) -> Result<()> {
         require!(amount_lamports > 0, AegisError::InvalidAmount);
+        require!(unlock_timestamp > start_timestamp, AegisError::InvalidTimeRange);
         require!(crash_threshold_bps > 0, AegisError::InvalidThreshold);
 
         let stream = &mut ctx.accounts.stream;
@@ -24,7 +26,9 @@ pub mod aegis_payroll {
         stream.agent_authority = ctx.accounts.agent_authority.key();
         stream.stream_id = stream_id;
         stream.amount_lamports = amount_lamports;
+        stream.start_timestamp = start_timestamp;
         stream.unlock_timestamp = unlock_timestamp;
+        stream.released_lamports = 0;
         stream.crash_threshold_bps = crash_threshold_bps;
         stream.status = StreamStatus::Active;
         stream.bump = ctx.bumps.stream;
@@ -43,6 +47,7 @@ pub mod aegis_payroll {
     }
 
     /// Autonomous agent emergency release when observed drawdown breaches crash_threshold_bps.
+    /// Transfers only pro-rata earned lamports to worker, leaving unearned SOL locked for employer.
     pub fn agent_emergency_release(
         ctx: Context<AgentEmergencyRelease>,
         observed_drawdown_bps: u16,
@@ -55,7 +60,24 @@ pub mod aegis_payroll {
             AegisError::DrawdownBelowThreshold
         );
 
-        let vault_balance = ctx.accounts.vault.lamports();
+        let clock = Clock::get()?;
+        let now = clock.unix_timestamp;
+        require!(now > stream.start_timestamp, AegisError::NothingEarnedYet);
+
+        let earned: u64 = if now >= stream.unlock_timestamp {
+            stream.amount_lamports
+        } else {
+            let elapsed = (now - stream.start_timestamp) as u128;
+            let duration = (stream.unlock_timestamp - stream.start_timestamp) as u128;
+            (stream.amount_lamports as u128)
+                .checked_mul(elapsed)
+                .unwrap()
+                .checked_div(duration)
+                .unwrap() as u64
+        };
+        require!(earned > 0, AegisError::NothingEarnedYet);
+
+        let retained = stream.amount_lamports.saturating_sub(earned);
         let stream_key = stream.key();
         let vault_seeds: &[&[u8]] = &[b"vault", stream_key.as_ref(), &[stream.vault_bump]];
         let signer_seeds = &[vault_seeds];
@@ -68,19 +90,20 @@ pub mod aegis_payroll {
             },
             signer_seeds,
         );
-        system_program::transfer(cpi_ctx, vault_balance)?;
+        system_program::transfer(cpi_ctx, earned)?;
 
+        stream.released_lamports = earned;
         stream.status = StreamStatus::EarlyReleased;
 
-        let clock = Clock::get()?;
         emit!(EmergencyPayoutExecuted {
             stream: stream_key,
             worker: ctx.accounts.worker.key(),
             agent_authority: ctx.accounts.agent_authority.key(),
-            amount_lamports: vault_balance,
+            earned_lamports: earned,
+            retained_lamports: retained,
             observed_drawdown_bps,
             stress_score,
-            timestamp: clock.unix_timestamp,
+            timestamp: now,
         });
 
         Ok(())
@@ -124,10 +147,13 @@ pub mod aegis_payroll {
         Ok(())
     }
 
-    /// Employer-only cancellation while Active; refunds vault SOL and closes stream account.
+    /// Employer-only cancellation while Active or EarlyReleased; refunds remaining vault SOL and closes stream.
     pub fn cancel_stream(ctx: Context<CancelStream>) -> Result<()> {
         let stream = &mut ctx.accounts.stream;
-        require!(stream.status == StreamStatus::Active, AegisError::StreamNotActive);
+        require!(
+            stream.status == StreamStatus::Active || stream.status == StreamStatus::EarlyReleased,
+            AegisError::StreamNotCancellable
+        );
 
         let vault_balance = ctx.accounts.vault.lamports();
         if vault_balance > 0 {
@@ -264,7 +290,9 @@ pub struct PayrollStream {
     pub agent_authority: Pubkey,
     pub stream_id: u64,
     pub amount_lamports: u64,
+    pub start_timestamp: i64,
     pub unlock_timestamp: i64,
+    pub released_lamports: u64,
     pub crash_threshold_bps: u16,
     pub status: StreamStatus,
     pub bump: u8,
@@ -284,7 +312,8 @@ pub struct EmergencyPayoutExecuted {
     pub stream: Pubkey,
     pub worker: Pubkey,
     pub agent_authority: Pubkey,
-    pub amount_lamports: u64,
+    pub earned_lamports: u64,
+    pub retained_lamports: u64,
     pub observed_drawdown_bps: u16,
     pub stress_score: u8,
     pub timestamp: i64,
@@ -302,10 +331,16 @@ pub struct ScheduledPayoutExecuted {
 pub enum AegisError {
     #[msg("Amount must be greater than zero")]
     InvalidAmount,
+    #[msg("Unlock timestamp must be greater than start timestamp")]
+    InvalidTimeRange,
     #[msg("Crash threshold bps must be greater than zero")]
     InvalidThreshold,
     #[msg("Payroll stream is not active")]
     StreamNotActive,
+    #[msg("Payroll stream cannot be cancelled in its current status")]
+    StreamNotCancellable,
+    #[msg("Nothing earned yet before start timestamp")]
+    NothingEarnedYet,
     #[msg("Observed drawdown is below crash threshold")]
     DrawdownBelowThreshold,
     #[msg("Unlock timestamp has not been reached")]

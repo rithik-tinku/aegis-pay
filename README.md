@@ -1,6 +1,10 @@
-# AegisPay — Autonomous Inflation- & Crash-Shielded Payroll Agent
+# AegisPay v2 — Autonomous Inflation- & Crash-Shielded Payroll Agent
 
-AegisPay is an autonomous payroll escrow protocol on **Solana** (`anchor-lang 1.2.2`) paired with an off-chain **CoinGecko Analyst Agent** and **Streamlit War Room Dashboard**. If SOL experiences a flash crash or severe liquidity stress before a scheduled payroll unlock, the autonomous sentinel triggers an early emergency payout to protect the worker's purchasing power.
+AegisPay is an autonomous payroll escrow protocol on **Solana** (`anchor-lang 1.2.2`) paired with an off-chain **CoinGecko Analyst Agent** and **Streamlit War Room Dashboard**.
+
+### v2 Two-Sided Protection (Pro-Rata Crash Vesting + Unearned Employer Refund)
+- **Worker Protection (Pro-Rata Crash Vesting):** If SOL experiences a flash crash before unlock, `agent_emergency_release` computes pro-rata earned lamports (`amount_lamports * (now - start_timestamp) / (unlock_timestamp - start_timestamp)`) and immediately releases **only** the earned portion to the worker.
+- **Employer Protection (Unearned Refund):** The unearned remainder stays safely locked in the `vault` PDA. If the worker resigns or the stream is terminated after an `EarlyReleased` event, `cancel_stream` allows the employer to reclaim the remaining unearned SOL and close the stream account.
 
 ## Architecture
 

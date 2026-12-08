@@ -88,6 +88,7 @@ fn create_test_stream(
     agent: &Keypair,
     stream_id: u64,
     amount_lamports: u64,
+    start_timestamp: i64,
     unlock_timestamp: i64,
     crash_threshold_bps: u16,
 ) -> (Pubkey, Pubkey) {
@@ -106,6 +107,7 @@ fn create_test_stream(
         instruction::CreateStream {
             stream_id,
             amount_lamports,
+            start_timestamp,
             unlock_timestamp,
             crash_threshold_bps,
         },
@@ -127,9 +129,10 @@ fn test_scheduled_payout_after_timestamp_advance() {
     svm.airdrop(&caller.pubkey(), 1 * LAMPORTS_PER_SOL).unwrap();
 
     let amount = 2 * LAMPORTS_PER_SOL;
+    let start_ts: i64 = 1_747_408_000;
     let unlock_ts: i64 = 1_750_000_000;
     let (stream_pda, vault_pda) =
-        create_test_stream(&mut svm, &employer, &worker, &agent, 1, amount, unlock_ts, 800);
+        create_test_stream(&mut svm, &employer, &worker, &agent, 1, amount, start_ts, unlock_ts, 800);
 
     // Before unlock_timestamp: should fail
     let claim_ix_early = build_ix(
@@ -185,6 +188,13 @@ fn test_agent_emergency_release_on_crash() {
     svm.airdrop(&agent.pubkey(), 1 * LAMPORTS_PER_SOL).unwrap();
 
     let amount = 3 * LAMPORTS_PER_SOL;
+    let start_ts: i64 = 1_000_000;
+    let unlock_ts: i64 = 2_000_000;
+    // Advance clock past unlock_ts so 100% is earned
+    let mut clock = svm.get_sysvar::<Clock>();
+    clock.unix_timestamp = unlock_ts;
+    svm.set_sysvar(&clock);
+
     let (stream_pda, vault_pda) = create_test_stream(
         &mut svm,
         &employer,
@@ -192,7 +202,8 @@ fn test_agent_emergency_release_on_crash() {
         &agent,
         2,
         amount,
-        2_000_000_000,
+        start_ts,
+        unlock_ts,
         750, // 7.5% crash threshold
     );
 
@@ -242,6 +253,7 @@ fn test_agent_emergency_release_rejections() {
         &agent,
         3,
         amount,
+        1_000_000,
         2_000_000_000,
         1000, // 10% threshold
     );
@@ -306,6 +318,7 @@ fn test_cancel_stream_refund_and_close() {
         &agent,
         4,
         amount,
+        1_000_000,
         2_000_000_000,
         800,
     );
@@ -335,5 +348,88 @@ fn test_cancel_stream_refund_and_close() {
     assert!(
         final_balance > initial_balance - 1_000_000,
         "Employer should be refunded escrowed SOL and rent"
+    );
+}
+
+#[test]
+fn test_pro_rata_emergency_release_and_employer_reclaim() {
+    let mut svm = setup_svm();
+    let employer = Keypair::new();
+    let worker = Keypair::new();
+    let agent = Keypair::new();
+
+    svm.airdrop(&employer.pubkey(), 10 * LAMPORTS_PER_SOL).unwrap();
+    svm.airdrop(&agent.pubkey(), 1 * LAMPORTS_PER_SOL).unwrap();
+    let employer_initial = svm.get_balance(&employer.pubkey()).unwrap();
+
+    let amount = 1 * LAMPORTS_PER_SOL;
+    let start_ts: i64 = 1_700_000_000;
+    let thirty_days: i64 = 30 * 86_400;
+    let unlock_ts: i64 = start_ts + thirty_days;
+
+    let (stream_pda, vault_pda) = create_test_stream(
+        &mut svm,
+        &employer,
+        &worker,
+        &agent,
+        5,
+        amount,
+        start_ts,
+        unlock_ts,
+        800,
+    );
+
+    // Advance Clock to Day 15 (50% elapsed)
+    let mut clock = svm.get_sysvar::<Clock>();
+    clock.unix_timestamp = start_ts + (15 * 86_400);
+    svm.set_sysvar(&clock);
+
+    let emergency_ix = build_ix(
+        accounts::AgentEmergencyRelease {
+            agent_authority: to_anchor_pubkey(agent.pubkey()),
+            worker: to_anchor_pubkey(worker.pubkey()),
+            stream: to_anchor_pubkey(stream_pda),
+            vault: to_anchor_pubkey(vault_pda),
+            system_program: anchor_lang::system_program::ID,
+        },
+        instruction::AgentEmergencyRelease {
+            observed_drawdown_bps: 1250,
+            stress_score: 92,
+        },
+    );
+
+    send_tx(&mut svm, emergency_ix, &agent, &[&agent])
+        .expect("pro-rata agent_emergency_release should succeed");
+
+    // Worker receives 50% (0.5 SOL), 0.5 SOL remains locked in vault
+    let expected_half = LAMPORTS_PER_SOL / 2;
+    assert_eq!(svm.get_balance(&worker.pubkey()).unwrap_or(0), expected_half);
+    assert_eq!(svm.get_balance(&vault_pda).unwrap_or(0), expected_half);
+
+    let stream_acc = svm.get_account(&stream_pda).unwrap();
+    let stream_data: PayrollStream =
+        anchor_lang::AccountDeserialize::try_deserialize(&mut stream_acc.data.as_slice()).unwrap();
+    assert!(stream_data.status == StreamStatus::EarlyReleased);
+    assert_eq!(stream_data.released_lamports, expected_half);
+
+    // Employer can cancel_stream after EarlyReleased to reclaim remaining 0.5 SOL unearned balance
+    let cancel_ix = build_ix(
+        accounts::CancelStream {
+            employer: to_anchor_pubkey(employer.pubkey()),
+            stream: to_anchor_pubkey(stream_pda),
+            vault: to_anchor_pubkey(vault_pda),
+            system_program: anchor_lang::system_program::ID,
+        },
+        instruction::CancelStream {},
+    );
+
+    send_tx(&mut svm, cancel_ix, &employer, &[&employer])
+        .expect("employer should be able to reclaim unearned SOL after EarlyReleased");
+
+    assert_eq!(svm.get_balance(&vault_pda).unwrap_or(0), 0);
+    let employer_final = svm.get_balance(&employer.pubkey()).unwrap();
+    assert!(
+        employer_final > employer_initial - expected_half - 1_000_000,
+        "Employer should have reclaimed the 0.5 SOL unearned balance + rent"
     );
 }

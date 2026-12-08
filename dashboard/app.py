@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT_DIR / "agent"))
 from aegis_sentinel import (  # noqa: E402
     DEFAULT_PROGRAM_ID,
     DEFAULT_RPC_URL,
+    compute_pro_rata_split,
     compute_stress_score,
     fetch_coingecko_telemetry,
 )
@@ -109,6 +110,22 @@ if st.session_state.shock_bps is not None:
         f"🚨 **Flash-Crash Shock Active:** Observed drawdown `{drawdown_bps} bps` breaches "
         f"default `800 bps` threshold. Agent `agent_emergency_release` is armed!"
     )
+
+# --- v2 Pro-Rata Two-Sided Protection Split ---
+st.subheader("⚖️ v2 Two-Sided Protection: Pro-Rata Earned vs. Employer-Protected Split")
+import time as _time
+_now = int(_time.time())
+split = compute_pro_rata_split(
+    amount_lamports=1_000_000_000,
+    start_timestamp=_now - 15 * 86_400,
+    unlock_timestamp=_now + 15 * 86_400,
+    now_timestamp=_now,
+)
+s1, s2, s3 = st.columns(3)
+s1.metric("Worker Pro-Rata Earned", f"{split['earned_lamports'] / 1e9:.4f} SOL", f"{split['vested_pct']}% vested")
+s2.metric("Employer-Protected Unearned", f"{split['employer_protected_unearned_lamports'] / 1e9:.4f} SOL", "Locked / Reclaimable")
+s3.metric("Total Escrowed Stream", f"{split['total_lamports'] / 1e9:.4f} SOL", "30-Day Linear Vesting")
+reasoning["pro_rata_split"] = split
 
 with st.expander("🧠 Agent JSON Reasoning Log", expanded=False):
     st.json(reasoning)

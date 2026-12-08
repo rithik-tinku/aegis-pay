@@ -99,6 +99,33 @@ def fetch_coingecko_telemetry(api_key: str) -> Dict[str, Any]:
     return telemetry
 
 
+def compute_pro_rata_split(
+    amount_lamports: int,
+    start_timestamp: int,
+    unlock_timestamp: int,
+    now_timestamp: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Compute v2 pro-rata earned lamports vs. employer-protected unearned lamports."""
+    now = int(time.time()) if now_timestamp is None else now_timestamp
+    if now <= start_timestamp or unlock_timestamp <= start_timestamp:
+        earned = 0
+    elif now >= unlock_timestamp:
+        earned = amount_lamports
+    else:
+        elapsed = now - start_timestamp
+        duration = unlock_timestamp - start_timestamp
+        earned = (amount_lamports * elapsed) // duration
+
+    retained = max(0, amount_lamports - earned)
+    vested_pct = round((earned / amount_lamports) * 100.0, 2) if amount_lamports > 0 else 0.0
+    return {
+        "total_lamports": amount_lamports,
+        "earned_lamports": earned,
+        "employer_protected_unearned_lamports": retained,
+        "vested_pct": vested_pct,
+    }
+
+
 def compute_stress_score(
     telemetry: Dict[str, Any], simulate_crash_bps: Optional[int] = None
 ) -> Tuple[int, int, Dict[str, Any]]:
@@ -237,6 +264,11 @@ def main() -> None:
 
     drawdown_bps, stress_score, reasoning = compute_stress_score(
         telemetry, simulate_crash_bps=args.simulate_crash_bps
+    )
+    reasoning["pro_rata_split"] = compute_pro_rata_split(
+        amount_lamports=int(os.getenv("STREAM_AMOUNT_LAMPORTS", "1000000000")),
+        start_timestamp=int(os.getenv("STREAM_START_TS", str(int(time.time()) - 15 * 86400))),
+        unlock_timestamp=int(os.getenv("STREAM_UNLOCK_TS", str(int(time.time()) + 15 * 86400))),
     )
     triggered = drawdown_bps >= args.threshold_bps
     reasoning["threshold_bps"] = args.threshold_bps

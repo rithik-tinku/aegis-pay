@@ -39,6 +39,12 @@ These inputs feed `compute_stress_score()`, producing a 0–100 stress score and
 - **LiteSVM (`0.15.0`)** runs fast, in-process Rust integration tests against the compiled SBF program (`target/deploy/aegis_payroll.so`).
 - **Solana Devnet** hosts the live `aegis_payroll` program (`Feo5UVvnjzD3a71AgmZFChJTGjNmBxi24L81nz3G2gdy`), queried by the Streamlit dashboard and executed by `solana` / `solders` in the Python agent.
 
+## Verified Solana Devnet Deployment & Transactions
+
+- **Program ID:** [`14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH`](https://explorer.solana.com/address/14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH?cluster=devnet)
+- **Stream Creation Tx:** [`9CQW5QxNStP28DdERvh3CEs3uiL4zUrnbBJqPaiacNh9H8miZFCRiieuoQkUMNXdPQxpLQ7afp6VMnASGa3vpAM`](https://explorer.solana.com/tx/9CQW5QxNStP28DdERvh3CEs3uiL4zUrnbBJqPaiacNh9H8miZFCRiieuoQkUMNXdPQxpLQ7afp6VMnASGa3vpAM?cluster=devnet)
+- **Autonomous Emergency Release Tx:** [`5qtZsTr9TZpQv1WrTtErUFZBJWptsxT5P8yp1tyrcgbGj3vpeSE3pGcezP8TaWxCDakCSfdPRzLT6YCbcaXHACon`](https://explorer.solana.com/tx/5qtZsTr9TZpQv1WrTtErUFZBJWptsxT5P8yp1tyrcgbGj3vpeSE3pGcezP8TaWxCDakCSfdPRzLT6YCbcaXHACon?cluster=devnet)
+
 ## Quickstart
 
 ```bash

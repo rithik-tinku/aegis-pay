@@ -51,10 +51,10 @@ if "last_tx_sig" not in st.session_state:
 # --- Top Controls ---
 col_btn1, col_btn2, col_info = st.columns([1, 1, 2])
 with col_btn1:
-    if st.button("⚡ Inject Flash-Crash Shock (12.5%)", type="primary", use_container_width=True):
+    if st.button("⚡ Inject Flash-Crash Shock (12.5%)", type="primary", width="stretch"):
         st.session_state.shock_bps = 1250
 with col_btn2:
-    if st.button("🔄 Reset to Live Telemetry", use_container_width=True):
+    if st.button("🔄 Reset to Live Telemetry", width="stretch"):
         st.session_state.shock_bps = None
 with col_info:
     st.markdown(
@@ -150,7 +150,7 @@ try:
                     "Explorer": f"https://explorer.solana.com/address/{pk}?cluster=devnet",
                 }
             )
-        st.dataframe(rows, use_container_width=True)
+        st.dataframe(rows, width="stretch")
     else:
         st.info("No on-chain `PayrollStream` accounts found on Devnet yet.")
 except Exception as exc:

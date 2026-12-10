@@ -141,7 +141,7 @@ SECTIONS = [
     "Sentinel & Risk Controls",
 ]
 ROLE_ACTION_ACCESS = {
-    "Employer": {"Employer Onboarding & Batch Payroll"},
+    "Employer": {"Employer Onboarding & Batch Payroll", "Sentinel & Risk Controls"},
     "Worker": {"Worker Deliverable & Payday Portal"},
     "Admin": set(SECTIONS),
 }

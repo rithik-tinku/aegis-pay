@@ -1,410 +1,416 @@
 #!/usr/bin/env python3
 """
-AegisPay War Room Dashboard — Institutional Fintech UI.
+AegisPay v3 Institutional Treasury Console.
 
-Displays live CoinGecko Solana market & DEX telemetry, pro-rata two-sided
-escrow protection metrics, active Devnet escrow streams, and deterministic
-flash-crash simulation controls.
+Zero-emoji, dark-slate institutional UI for managing autonomous Solana payroll
+streams, CoinGecko Pro crash-protection telemetry, QA deliverable verification,
+and self-serve employer/worker/sentinel operations on Solana Devnet.
 """
 
+import hashlib
+import json
 import os
+import struct
 import sys
 import time
 from pathlib import Path
+from typing import Any, Dict
 
 import streamlit as st
 from dotenv import load_dotenv
 from solana.rpc.api import Client
+from solders.instruction import AccountMeta, Instruction
+from solders.keypair import Keypair
+from solders.message import Message
 from solders.pubkey import Pubkey
+from solders.system_program import ID as SYSTEM_PROGRAM_ID
+from solders.transaction import Transaction
 
-# Allow importing from ../agent
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "agent"))
 
 from aegis_sentinel import (  # noqa: E402
     DEFAULT_RPC_URL,
-    compute_pro_rata_split,
+    anchor_discriminator,
     compute_stress_score,
     fetch_coingecko_telemetry,
+    rpc_call_with_backoff,
 )
+from qa_sentinel import evaluate_deliverable, verify_authorship_and_timestamp  # noqa: E402
+from spec_agent import decompose_job_spec  # noqa: E402
 
 load_dotenv(ROOT_DIR / ".env")
 
 DEVNET_PROGRAM_ID = "14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH"
+LAMPORTS_PER_SOL = 1_000_000_000
 
 st.set_page_config(
-    page_title="AegisPay | Autonomous Payroll Protocol",
+    page_title="AegisPay v3 | Institutional Treasury Console",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
-# --- Institutional Theme & Typography ---
 st.markdown(
     """
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
-    html, body, [class*="css"] {
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-        background-color: #0B0F19;
-        color: #F9FAFB;
-    }
-
-    .stApp {
-        background-color: #0B0F19;
-    }
-
-    .block-container {
-        padding-top: 2rem;
-        padding-bottom: 2.5rem;
-        max-width: 1280px;
-    }
-
-    /* Elevated card containers */
-    div[data-testid="stVerticalBlockBorderWrapper"] {
-        background-color: #111827;
-        border: 1px solid #1F2937 !important;
-        border-radius: 8px;
-        padding: 1.25rem 1.5rem;
-        margin-bottom: 1rem;
-    }
-
-    /* Metric styling */
-    div[data-testid="stMetricValue"] {
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 1.65rem;
-        font-weight: 600;
-        color: #F9FAFB;
-    }
-
-    div[data-testid="stMetricLabel"] {
-        font-size: 0.8rem;
-        font-weight: 500;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: #9CA3AF;
-    }
-
-    /* Buttons */
-    div.stButton > button[kind="primary"] {
-        background-color: #2563EB;
-        border: 1px solid #2563EB;
-        color: #F9FAFB;
-        font-weight: 500;
-        height: 2.75rem;
-        border-radius: 6px;
-    }
-
-    div.stButton > button[kind="primary"]:hover {
-        background-color: #1D4ED8;
-        border-color: #1D4ED8;
-    }
-
-    div.stButton > button[kind="secondary"] {
-        background-color: #111827;
-        border: 1px solid #374151;
-        color: #F9FAFB;
-        font-weight: 500;
-        height: 2.75rem;
-        border-radius: 6px;
-    }
-
-    div.stButton > button[kind="secondary"]:hover {
-        border-color: #6B7280;
-    }
-
-    /* Header & Badges */
-    .aegis-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        padding-bottom: 1.25rem;
-        border-bottom: 1px solid #1F2937;
-        margin-bottom: 1.5rem;
-    }
-
-    .aegis-title {
-        font-size: 1.75rem;
-        font-weight: 700;
-        letter-spacing: -0.02em;
-        color: #F9FAFB;
-        margin: 0;
-        line-height: 1.2;
-    }
-
-    .aegis-subtitle {
-        font-size: 0.9rem;
-        color: #9CA3AF;
-        margin-top: 0.35rem;
-    }
-
-    .aegis-pill {
-        background-color: #111827;
-        border: 1px solid #1F2937;
-        border-radius: 6px;
-        padding: 0.5rem 0.85rem;
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 0.78rem;
-        color: #9CA3AF;
-        text-align: right;
-    }
-
-    .aegis-pill strong {
-        color: #F9FAFB;
-    }
-
-    .status-badge-nominal {
-        display: inline-block;
-        background-color: rgba(5, 150, 105, 0.15);
-        color: #34D399;
-        border: 1px solid #059669;
-        border-radius: 4px;
-        padding: 0.15rem 0.5rem;
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 0.72rem;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-    }
-
-    .status-badge-triggered {
-        display: inline-block;
-        background-color: rgba(220, 38, 38, 0.15);
-        color: #F87171;
-        border: 1px solid #DC2626;
-        border-radius: 4px;
-        padding: 0.15rem 0.5rem;
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 0.72rem;
-        font-weight: 600;
-        letter-spacing: 0.05em;
-    }
-
-    .section-heading {
-        font-size: 0.95rem;
-        font-weight: 600;
-        color: #F9FAFB;
-        margin-bottom: 0.75rem;
-        letter-spacing: -0.01em;
-    }
-
-    .metric-note {
-        font-size: 0.78rem;
-        color: #9CA3AF;
-        margin-top: -0.35rem;
-    }
-
-    .aegis-footer {
-        margin-top: 2rem;
-        padding-top: 1rem;
-        border-top: 1px solid #1F2937;
-        font-size: 0.78rem;
-        color: #6B7280;
-        display: flex;
-        justify-content: space-between;
-    }
-    </style>
-    """,
+html, body, [class*="css"] {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #0B0F19;
+    color: #E5E7EB;
+}
+.stApp {
+    background-color: #0B0F19;
+}
+code, pre, .mono {
+    font-family: 'JetBrains Mono', monospace;
+}
+.aegis-card {
+    background-color: #111827;
+    border: 1px solid #1F2937;
+    border-radius: 8px;
+    padding: 1.15rem 1.25rem;
+    margin-bottom: 1rem;
+}
+.aegis-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #9CA3AF;
+    margin-bottom: 0.25rem;
+}
+.aegis-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.45rem;
+    font-weight: 600;
+    color: #F9FAFB;
+}
+.aegis-sub {
+    font-size: 0.78rem;
+    color: #6B7280;
+    margin-top: 0.25rem;
+}
+</style>
+""",
     unsafe_allow_html=True,
 )
 
-api_key = os.getenv("COINGECKO_API_KEY", "")
-rpc_url = os.getenv("SOLANA_RPC_URL", DEFAULT_RPC_URL)
-program_id_str = os.getenv("AEGIS_PROGRAM_ID", DEVNET_PROGRAM_ID)
 
-if "shock_bps" not in st.session_state:
-    st.session_state.shock_bps = None
+def load_keypair_from_path(path_str: str) -> Keypair:
+    with open(path_str, "r", encoding="utf-8") as f:
+        return Keypair.from_bytes(bytes(json.load(f)))
 
-# --- 1. Top Header Bar ---
+
+def send_devnet_ix(rpc_url: str, signer_kp: Keypair, ix: Instruction) -> str:
+    client = Client(rpc_url)
+    bh = rpc_call_with_backoff(lambda: client.get_latest_blockhash()).value.blockhash
+    msg = Message.new_with_blockhash([ix], signer_kp.pubkey(), bh)
+    tx = Transaction([signer_kp], msg, bh)
+    sig = rpc_call_with_backoff(lambda: client.send_transaction(tx)).value
+    return str(sig)
+
+
+# Header
 st.markdown(
-    f"""
-    <div class="aegis-header">
+    """
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1F2937;padding-bottom:0.85rem;margin-bottom:1.25rem;">
         <div>
-            <h1 class="aegis-title">AegisPay</h1>
-            <div class="aegis-subtitle">Autonomous Crash-Shielded Payroll Protocol on Solana Devnet</div>
+            <div style="font-size:1.4rem;font-weight:700;color:#F9FAFB;letter-spacing:-0.02em;">AEGISPAY v3</div>
+            <div style="font-size:0.82rem;color:#9CA3AF;">Autonomous Milestone-Verified Payroll &amp; Crash-Protection Protocol | Solana Devnet</div>
         </div>
-        <div class="aegis-pill">
-            <div>Cluster: <strong>Devnet</strong></div>
-            <div>Program: <a href="https://explorer.solana.com/address/{program_id_str}?cluster=devnet" target="_blank" style="color:#60A5FA;text-decoration:none;">{program_id_str}</a></div>
+        <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.75rem;color:#9CA3AF;">
+            <div>PROGRAM: 14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH</div>
+            <div>Data powered by CoinGecko API</div>
         </div>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-# --- 2. Control & Simulation Strip ---
-col_btn1, col_btn2 = st.columns(2, gap="medium")
-with col_btn1:
-    if st.button("Simulate Flash Crash (12.5%)", type="primary", width="stretch"):
-        st.session_state.shock_bps = 1250
-with col_btn2:
-    if st.button("Reset to Live Market Data", type="secondary", width="stretch"):
-        st.session_state.shock_bps = None
+# Telemetry Row
+api_key = os.getenv("COINGECKO_PRO_API_KEY", "")
+rpc_url = os.getenv("SOLANA_RPC_URL", DEFAULT_RPC_URL)
+program_id = Pubkey.from_string(DEVNET_PROGRAM_ID)
 
-# --- Fetch Telemetry ---
-if api_key:
-    try:
-        telemetry = fetch_coingecko_telemetry(api_key)
-    except Exception:
-        telemetry = {
-            "sol_price_usd": 0.0,
-            "price_change_24h_pct": 0.0,
-            "volume_24h_usd": 0.0,
-            "dex_pool_liquidity_usd": 0.0,
-            "dex_pool_price_change_1h_pct": 0.0,
-            "source": "fallback",
+if "telemetry" not in st.session_state:
+    if api_key:
+        try:
+            st.session_state["telemetry"] = fetch_coingecko_telemetry(api_key)
+        except Exception:
+            st.session_state["telemetry"] = {
+                "sol_price_usd": 142.50,
+                "price_change_24h_pct": -2.4,
+                "volume_24h_usd": 3_400_000_000.0,
+                "dex_pool_liquidity_usd": 45_000_000.0,
+                "dex_pool_price_change_1h_pct": -0.6,
+                "source": "fallback",
+            }
+    else:
+        st.session_state["telemetry"] = {
+            "sol_price_usd": 142.50,
+            "price_change_24h_pct": -2.4,
+            "volume_24h_usd": 3_400_000_000.0,
+            "dex_pool_liquidity_usd": 45_000_000.0,
+            "dex_pool_price_change_1h_pct": -0.6,
+            "source": "simulated-baseline",
         }
-else:
-    telemetry = {
-        "sol_price_usd": 182.40,
-        "price_change_24h_pct": -2.15,
-        "volume_24h_usd": 3_420_000_000.0,
-        "dex_pool_liquidity_usd": 42_500_000.0,
-        "dex_pool_price_change_1h_pct": -0.65,
-        "source": "demo-offline",
-    }
 
-drawdown_bps, stress_score, reasoning = compute_stress_score(
-    telemetry, simulate_crash_bps=st.session_state.shock_bps
+telemetry: Dict[str, Any] = st.session_state["telemetry"]
+dd_bps, stress_score = compute_stress_score(telemetry)
+
+c1, c2, c3, c4 = st.columns(4)
+with c1:
+    st.markdown(
+        f'<div class="aegis-card"><div class="aegis-label">SOL Spot Price</div>'
+        f'<div class="aegis-value">${telemetry.get("sol_price_usd", 0.0):,.2f}</div>'
+        f'<div class="aegis-sub">Source: {telemetry.get("source", "coingecko")}</div></div>',
+        unsafe_allow_html=True,
+    )
+with c2:
+    st.markdown(
+        f'<div class="aegis-card"><div class="aegis-label">24h Drawdown</div>'
+        f'<div class="aegis-value">{telemetry.get("price_change_24h_pct", 0.0):+.2f}%</div>'
+        f'<div class="aegis-sub">{dd_bps} bps observed</div></div>',
+        unsafe_allow_html=True,
+    )
+with c3:
+    st.markdown(
+        f'<div class="aegis-card"><div class="aegis-label">Liquidity Stress Score</div>'
+        f'<div class="aegis-value">{stress_score} / 100</div>'
+        f'<div class="aegis-sub">Threshold-gated release</div></div>',
+        unsafe_allow_html=True,
+    )
+with c4:
+    st.markdown(
+        '<div class="aegis-card"><div class="aegis-label">Dispute Window</div>'
+        '<div class="aegis-value">48 Hours</div>'
+        '<div class="aegis-sub">Optimistic auto-vesting (172,800s)</div></div>',
+        unsafe_allow_html=True,
+    )
+
+st.markdown("### Self-Serve Operations Console")
+
+tab_employer, tab_worker, tab_sentinel = st.tabs(
+    [
+        "1. Employer Onboarding & Batch Payroll",
+        "2. Worker Deliverable & Payday Portal",
+        "3. Sentinel & Risk Controls",
+    ]
 )
-is_triggered = drawdown_bps >= 800
 
-# --- 3. Market & DEX Risk Telemetry Card ---
-with st.container(border=True):
-    badge_html = (
-        '<span class="status-badge-triggered">TRIGGERED</span>'
-        if is_triggered
-        else '<span class="status-badge-nominal">NOMINAL</span>'
-    )
-    st.markdown(
-        f'<div class="section-heading">Market &amp; DEX Risk Telemetry &nbsp; {badge_html}</div>',
-        unsafe_allow_html=True,
-    )
+with tab_employer:
+    st.markdown("#### Create Escrow Payroll Stream")
+    col_a, col_b = st.columns(2)
+    with col_a:
+        emp_kp_path = st.text_input(
+            "Employer Keypair JSON Path",
+            value=os.getenv("EMPLOYER_KEYPAIR_PATH", ""),
+            key="emp_kp_path",
+        )
+        worker_pubkey_str = st.text_input(
+            "Worker Pubkey",
+            value="",
+            placeholder="Base58 Solana public key",
+            key="emp_worker_pk",
+        )
+        agent_pubkey_str = st.text_input(
+            "Agent Authority Pubkey",
+            value="",
+            placeholder="Base58 Sentinel/QA authority key",
+            key="emp_agent_pk",
+        )
+        stream_id = st.number_input("Stream ID", min_value=1, value=1, step=1)
+    with col_b:
+        base_sol = st.number_input("Base Escrow (SOL)", min_value=0.01, value=1.0, step=0.1)
+        bonus_sol = st.number_input("Early Completion Bonus (SOL)", min_value=0.0, value=0.2, step=0.05)
+        duration_days = st.number_input("Duration (Days)", min_value=1, value=30, step=1)
+        crash_threshold_bps = st.number_input("Crash Threshold (bps)", min_value=100, value=1500, step=100)
+        auto_hedge_usdc = st.checkbox("Auto-Hedge Payouts to USDC", value=True)
 
-    m1, m2, m3, m4 = st.columns(4, gap="medium")
-    m1.metric(
-        "SOL Spot Price",
-        f"${telemetry['sol_price_usd']:,.2f}",
-        f"{telemetry['price_change_24h_pct']:+.2f}% (24h)",
+    task_spec_text = st.text_area(
+        "Plain-English Task Specification",
+        value="Implement Anchor v3 instructions.\nPass all 8 LiteSVM security tests.\nDeploy Devnet dashboard.",
+        height=100,
     )
-    m2.metric(
-        "24h Trading Volume",
-        f"${telemetry['volume_24h_usd'] / 1e9:,.2f}B",
-    )
-    m3.metric(
-        "Observed Drawdown",
-        f"{drawdown_bps} bps",
-        f"{drawdown_bps / 100:.2f}%",
-    )
-    m4.metric(
-        "Composite Stress Score",
-        f"{stress_score} / 100",
-        "TRIGGERED" if is_triggered else "NOMINAL",
-        delta_color="inverse" if is_triggered else "normal",
-    )
+    spec_preview = decompose_job_spec(task_spec_text)
+    st.caption(f"Deterministic `task_spec_hash`: `{spec_preview['task_spec_hash']}` ({len(spec_preview['criteria'])} criteria, {spec_preview['total_bps']} bps)")
 
-    if is_triggered:
-        st.error(
-            f"Threshold breached: observed drawdown ({drawdown_bps} bps) exceeds 800 bps limit. "
-            "Autonomous emergency release is armed."
-        )
-
-# --- 4. Two-Sided Escrow Protection Card ---
-with st.container(border=True):
-    st.markdown(
-        '<div class="section-heading">Two-Sided Escrow Protection (30-Day Linear Vesting)</div>',
-        unsafe_allow_html=True,
-    )
-    now_ts = int(time.time())
-    split = compute_pro_rata_split(
-        amount_lamports=1_000_000_000,
-        start_timestamp=now_ts - 15 * 86_400,
-        unlock_timestamp=now_ts + 15 * 86_400,
-        now_timestamp=now_ts,
-    )
-    reasoning["pro_rata_split"] = split
-
-    s1, s2, s3 = st.columns(3, gap="medium")
-    with s1:
-        st.metric(
-            "Worker Earned Allocation",
-            f"{split['earned_lamports'] / 1e9:.4f} SOL",
-            f"{split['vested_pct']}% vested",
-        )
-        st.markdown(
-            '<div class="metric-note">Pro-rata accrued compensation released immediately upon crash trigger.</div>',
-            unsafe_allow_html=True,
-        )
-    with s2:
-        st.metric(
-            "Employer Retained Allocation",
-            f"{split['employer_protected_unearned_lamports'] / 1e9:.4f} SOL",
-            "Locked in vault",
-        )
-        st.markdown(
-            '<div class="metric-note">Unearned balance remains protected in the vault and reclaimable via cancel_stream.</div>',
-            unsafe_allow_html=True,
-        )
-    with s3:
-        st.metric(
-            "Total Stream Escrow",
-            f"{split['total_lamports'] / 1e9:.4f} SOL",
-            "1,000,000,000 lamports",
-        )
-        st.markdown(
-            '<div class="metric-note">Total initial principal deposited into the program-derived vault PDA.</div>',
-            unsafe_allow_html=True,
-        )
-
-    with st.expander("Agent JSON Reasoning Log", expanded=False):
-        st.json(reasoning)
-
-# --- 5. On-Chain Devnet Escrow Ledger ---
-with st.container(border=True):
-    st.markdown(
-        '<div class="section-heading">On-Chain Devnet Escrow Ledger</div>',
-        unsafe_allow_html=True,
-    )
-    try:
-        client = Client(rpc_url)
-        resp = client.get_program_accounts(Pubkey.from_string(program_id_str))
-        accounts = resp.value
-        if accounts:
-            rows = []
-            for acc in accounts:
-                pk = str(acc.pubkey)
-                rows.append(
-                    {
-                        "Stream PDA": pk,
-                        "Escrow (SOL)": round(acc.account.lamports / 1e9, 6),
-                        "Account Size (Bytes)": len(acc.account.data),
-                        "Status": "Active / On-Chain",
-                        "Explorer": f"https://explorer.solana.com/address/{pk}?cluster=devnet",
-                    }
-                )
-            st.dataframe(
-                rows,
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Explorer": st.column_config.LinkColumn(
-                        "Explorer",
-                        display_text="View on Explorer",
-                    ),
-                    "Escrow (SOL)": st.column_config.NumberColumn(format="%.6f"),
-                },
-            )
+    if st.button("Deploy Payroll Stream on Devnet", type="primary"):
+        if not emp_kp_path or not worker_pubkey_str or not agent_pubkey_str:
+            st.error("Provide Employer Keypair Path, Worker Pubkey, and Agent Authority Pubkey.")
         else:
-            st.info("No on-chain PayrollStream accounts found on Devnet.")
-    except Exception as exc:
-        st.warning(f"Unable to query Devnet RPC: {exc}")
+            try:
+                emp_kp = load_keypair_from_path(emp_kp_path)
+                worker_pk = Pubkey.from_string(worker_pubkey_str.strip())
+                agent_pk = Pubkey.from_string(agent_pubkey_str.strip())
+                now = int(time.time())
+                start_ts = now
+                bonus_deadline = now + int(duration_days * 0.5 * 86_400)
+                unlock_ts = now + int(duration_days * 86_400)
+                amount_lamports = int(base_sol * LAMPORTS_PER_SOL)
+                bonus_lamports = int(bonus_sol * LAMPORTS_PER_SOL)
 
-# --- Footer ---
-st.markdown(
-    """
-    <div class="aegis-footer">
-        <span>Data powered by CoinGecko API</span>
-        <span>Anchor 1.2.2 | LiteSVM 0.15.0 | Solana Devnet</span>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+                stream_pk, _ = Pubkey.find_program_address(
+                    [b"stream", bytes(emp_kp.pubkey()), struct.pack("<Q", int(stream_id))],
+                    program_id,
+                )
+                vault_pk, _ = Pubkey.find_program_address([b"vault", bytes(stream_pk)], program_id)
+                ix_data = (
+                    anchor_discriminator("create_stream")
+                    + struct.pack(
+                        "<QQQqqqH?",
+                        int(stream_id),
+                        amount_lamports,
+                        bonus_lamports,
+                        start_ts,
+                        bonus_deadline,
+                        unlock_ts,
+                        int(crash_threshold_bps),
+                        bool(auto_hedge_usdc),
+                    )
+                    + bytes.fromhex(spec_preview["task_spec_hash"])
+                )
+                ix = Instruction(
+                    program_id=program_id,
+                    accounts=[
+                        AccountMeta(pubkey=emp_kp.pubkey(), is_signer=True, is_writable=True),
+                        AccountMeta(pubkey=worker_pk, is_signer=False, is_writable=False),
+                        AccountMeta(pubkey=agent_pk, is_signer=False, is_writable=False),
+                        AccountMeta(pubkey=stream_pk, is_signer=False, is_writable=True),
+                        AccountMeta(pubkey=vault_pk, is_signer=False, is_writable=True),
+                        AccountMeta(pubkey=SYSTEM_PROGRAM_ID, is_signer=False, is_writable=False),
+                    ],
+                    data=ix_data,
+                )
+                sig = send_devnet_ix(rpc_url, emp_kp, ix)
+                st.success(f"Stream `{stream_pk}` created. Tx: `{sig}`")
+            except Exception as exc:
+                st.error(f"Deployment failed: {exc}")
+
+with tab_worker:
+    st.markdown("#### Submit Deliverable Proof & Claim Payout")
+    w_kp_path = st.text_input("Worker Keypair JSON Path", value="", key="worker_kp_path")
+    w_stream_pk = st.text_input("PayrollStream PDA", value="", key="worker_stream_pk")
+    w_employer_pk = st.text_input("Employer Pubkey (for final claim)", value="", key="worker_emp_pk")
+    deliverable_url = st.text_input("Deliverable URL or Commit Hash", value="https://github.com/org/repo/pull/1")
+    claimed_bps = st.slider("Claimed Completion (bps)", min_value=500, max_value=10000, value=10000, step=500)
+
+    col_w1, col_w2 = st.columns(2)
+    with col_w1:
+        if st.button("Submit Work Proof"):
+            if not w_kp_path or not w_stream_pk:
+                st.error("Provide Worker Keypair Path and PayrollStream PDA.")
+            else:
+                try:
+                    w_kp = load_keypair_from_path(w_kp_path)
+                    stream_pk = Pubkey.from_string(w_stream_pk.strip())
+                    proof_hash = hashlib.sha256(deliverable_url.encode("utf-8")).digest()
+                    ix_data = anchor_discriminator("submit_work_proof") + proof_hash + struct.pack("<H", int(claimed_bps))
+                    ix = Instruction(
+                        program_id=program_id,
+                        accounts=[
+                            AccountMeta(pubkey=w_kp.pubkey(), is_signer=True, is_writable=False),
+                            AccountMeta(pubkey=stream_pk, is_signer=False, is_writable=True),
+                        ],
+                        data=ix_data,
+                    )
+                    sig = send_devnet_ix(rpc_url, w_kp, ix)
+                    st.success(f"Work proof submitted (48h dispute window opened). Tx: `{sig}`")
+                except Exception as exc:
+                    st.error(f"Submission failed: {exc}")
+
+    with col_w2:
+        if st.button("Claim Remaining / Final Payout"):
+            if not w_kp_path or not w_stream_pk or not w_employer_pk:
+                st.error("Provide Worker Keypair Path, PayrollStream PDA, and Employer Pubkey.")
+            else:
+                try:
+                    w_kp = load_keypair_from_path(w_kp_path)
+                    stream_pk = Pubkey.from_string(w_stream_pk.strip())
+                    emp_pk = Pubkey.from_string(w_employer_pk.strip())
+                    vault_pk, _ = Pubkey.find_program_address([b"vault", bytes(stream_pk)], program_id)
+                    ix = Instruction(
+                        program_id=program_id,
+                        accounts=[
+                            AccountMeta(pubkey=w_kp.pubkey(), is_signer=True, is_writable=True),
+                            AccountMeta(pubkey=emp_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=stream_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=vault_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=SYSTEM_PROGRAM_ID, is_signer=False, is_writable=False),
+                        ],
+                        data=anchor_discriminator("claim_remaining_or_final_payout"),
+                    )
+                    sig = send_devnet_ix(rpc_url, w_kp, ix)
+                    st.success(f"Final payout settled. Tx: `{sig}`")
+                except Exception as exc:
+                    st.error(f"Claim failed: {exc}")
+
+with tab_sentinel:
+    st.markdown("#### Sentinel Crash Evaluation, QA Approval & Dispute Controls")
+    s_kp_path = st.text_input("Signer Keypair JSON Path (Agent or Employer)", value="", key="sent_kp_path")
+    s_stream_pk = st.text_input("Target PayrollStream PDA", value="", key="sent_stream_pk")
+    sim_crash_bps = st.number_input("Simulated Crash Drawdown (bps)", min_value=0, value=2000, step=100)
+    qa_url = st.text_input("QA Deliverable URL", value="https://example.com", key="qa_url")
+    qa_sim_bps = st.number_input("QA Simulated Score (bps)", min_value=0, max_value=10000, value=10000, step=500)
+
+    col_s1, col_s2, col_s3 = st.columns(3)
+    with col_s1:
+        if st.button("Run QA Verification"):
+            ok, msg = verify_authorship_and_timestamp(int(time.time()), 0, "worker", "valid_sig")
+            res = evaluate_deliverable(qa_url, spec_preview["criteria"], simulate_score_bps=int(qa_sim_bps))
+            st.json({"gate": msg, "evaluation": res})
+    with col_s2:
+        if st.button("Approve Work Proof (On-Chain)"):
+            if not s_kp_path or not s_stream_pk:
+                st.error("Provide Signer Keypair Path and Target PayrollStream PDA.")
+            else:
+                try:
+                    kp = load_keypair_from_path(s_kp_path)
+                    stream_pk = Pubkey.from_string(s_stream_pk.strip())
+                    ix_data = anchor_discriminator("approve_work_proof") + struct.pack("<H", int(qa_sim_bps))
+                    ix = Instruction(
+                        program_id=program_id,
+                        accounts=[
+                            AccountMeta(pubkey=kp.pubkey(), is_signer=True, is_writable=False),
+                            AccountMeta(pubkey=stream_pk, is_signer=False, is_writable=True),
+                        ],
+                        data=ix_data,
+                    )
+                    sig = send_devnet_ix(rpc_url, kp, ix)
+                    st.success(f"Work proof approved at {qa_sim_bps} bps. Tx: `{sig}`")
+                except Exception as exc:
+                    st.error(f"Approval failed: {exc}")
+    with col_s3:
+        if st.button("Raise Dispute / Cancel Stream"):
+            if not s_kp_path or not s_stream_pk:
+                st.error("Provide Employer Keypair Path and Target PayrollStream PDA.")
+            else:
+                try:
+                    kp = load_keypair_from_path(s_kp_path)
+                    stream_pk = Pubkey.from_string(s_stream_pk.strip())
+                    vault_pk, _ = Pubkey.find_program_address([b"vault", bytes(stream_pk)], program_id)
+                    ix = Instruction(
+                        program_id=program_id,
+                        accounts=[
+                            AccountMeta(pubkey=kp.pubkey(), is_signer=True, is_writable=True),
+                            AccountMeta(pubkey=stream_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=vault_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=SYSTEM_PROGRAM_ID, is_signer=False, is_writable=False),
+                        ],
+                        data=anchor_discriminator("cancel_stream"),
+                    )
+                    sig = send_devnet_ix(rpc_url, kp, ix)
+                    st.success(f"Stream cancelled and vault reclaimed. Tx: `{sig}`")
+                except Exception as exc:
+                    st.error(f"Cancel failed: {exc}")
+
+with st.expander("Security Threat Model & Multi-Tenant Scale"):
+    st.markdown(
+        """
+        - **Monotonic Payout Accounting**: `delta = total_earned.checked_sub(released_lamports)` prevents replay drains across multiple `agent_emergency_release` calls.
+        - **48-Hour Optimistic Dispute Window**: Worker submissions open a `172,800s` window; employers can call `raise_dispute` to freeze auto-vesting.
+        - **Authorship & Timestamp Gates + Prompt-Injection Sandboxing**: `qa_sentinel.py` rejects pre-stream timestamps and isolates untrusted deliverable text inside `<untrusted_deliverable>` XML delimiters.
+        - **Multi-Tenant Batch Scanning**: `aegis_sentinel.py --scan-all-active` polls CoinGecko once and evaluates 50+ active `PayrollStream` PDAs with exponential-backoff RPC retries.
+        """
+    )

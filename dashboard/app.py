@@ -463,7 +463,13 @@ elif active_section == "Sentinel & Risk Controls":
     with col_s1:
         if st.button("Run QA Verification", disabled=not can_act):
             ok, msg = verify_authorship_and_timestamp(int(time.time()), 0, "11111111111111111111111111111111", None)
-            res = evaluate_deliverable(qa_url, spec_preview["criteria"], simulate_score_bps=int(qa_sim_bps))
+            qa_spec = decompose_job_spec(
+                st.session_state.get(
+                    "task_spec_text",
+                    "Implement Anchor payroll instructions.\nPass all 8 LiteSVM security tests.\nDeploy Devnet dashboard.",
+                )
+            )
+            res = evaluate_deliverable(qa_url, qa_spec["criteria"], simulate_score_bps=int(qa_sim_bps))
             st.json({"gate": msg, "evaluation": res})
     with col_s2:
         if st.button("Approve Work Proof (On-Chain)", disabled=not can_act):

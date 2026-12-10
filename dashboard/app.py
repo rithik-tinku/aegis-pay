@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-AegisPay v3 Institutional Treasury Console.
+IgrisPay v3 Institutional Treasury Console.
 
 Zero-emoji, dark-slate institutional UI for managing autonomous Solana payroll
-streams, CoinGecko Pro crash-protection telemetry, QA deliverable verification,
-and self-serve employer/worker/sentinel operations on Solana Devnet.
+streams, CoinGecko Pro crash-protection telemetry, 2-layer QA/Sentinel verification,
+and separate Employer / Worker / Sentinel role-based portals on Solana Devnet.
 """
 
 import hashlib
@@ -45,7 +45,7 @@ DEVNET_PROGRAM_ID = "14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH"
 LAMPORTS_PER_SOL = 1_000_000_000
 
 st.set_page_config(
-    page_title="AegisPay v3 | Institutional Treasury Console",
+    page_title="IgrisPay v3 | Institutional Treasury Console",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -116,7 +116,7 @@ st.markdown(
     """
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1F2937;padding-bottom:0.85rem;margin-bottom:1.25rem;">
         <div>
-            <div style="font-size:1.4rem;font-weight:700;color:#F9FAFB;letter-spacing:-0.02em;">AEGISPAY v3</div>
+            <div style="font-size:1.4rem;font-weight:700;color:#F9FAFB;letter-spacing:-0.02em;">IGRISPAY v3</div>
             <div style="font-size:0.82rem;color:#9CA3AF;">Autonomous Milestone-Verified Payroll &amp; Crash-Protection Protocol | Solana Devnet</div>
         </div>
         <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.75rem;color:#9CA3AF;">
@@ -127,6 +127,25 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+# Role Switcher & Saved Keypair Profile
+if "notifications" not in st.session_state:
+    st.session_state["notifications"] = []
+
+role_col1, role_col2 = st.columns([1, 2])
+with role_col1:
+    active_role = st.selectbox(
+        "Active Account Role",
+        ["Employer", "Worker", "Sentinel / Admin"],
+        help="Switch between Employer, Worker, and Sentinel views.",
+    )
+with role_col2:
+    with st.expander("What is a Keypair JSON Path? (Wallet Setup Guide)", expanded=False):
+        st.markdown(
+            "A **Keypair JSON Path** is the local file path to your Solana wallet's secret key "
+            "(for example, `~/.config/solana/id.json` or `./worker_wallet.json`). "
+            "You can generate one with `solana-keygen new --outfile wallet.json`."
+        )
 
 # Telemetry Row
 api_key = os.getenv("COINGECKO_PRO_API_KEY", "")
@@ -208,6 +227,14 @@ tab_employer, tab_worker, tab_sentinel = st.tabs(
 )
 
 with tab_employer:
+    if st.session_state["notifications"]:
+        st.markdown("#### Employer Notifications")
+        for note in st.session_state["notifications"]:
+            st.info(
+                f"Worker submitted deliverable for stream `{note['stream']}`: "
+                f"**{note['claimed_bps']} bps ({note['claimed_bps'] / 100:.1f}%)** — `{note['url']}`. "
+                f"Review & approve in **3. Sentinel & Risk Controls**."
+            )
     st.markdown("#### Create Escrow Payroll Stream")
     col_a, col_b = st.columns(2)
     with col_a:
@@ -317,15 +344,15 @@ with tab_worker:
         value="https://github.com/org/repo/pull/1",
         help="Link to your completed work (GitHub PR, live URL, or commit hash).",
     )
-    claimed_bps = st.slider(
+    claimed_bps = st.number_input(
         "Claimed Completion (bps)",
-        min_value=500,
+        min_value=0,
         max_value=10000,
         value=10000,
-        step=500,
-        help="Percentage of total milestone work completed (10000 bps = 100%).",
+        step=100,
+        help="Type completion in basis points (0 to 10000 bps; 10000 bps = 100%).",
     )
-    st.caption(f"Claiming **{claimed_bps / 100:.0f}%** ({claimed_bps} bps) of total milestone work. Submitting opens a 48-hour employer review window.")
+    st.caption(f"Claiming **{claimed_bps / 100:.1f}%** ({claimed_bps} bps) of total milestone work. Submitting opens a 48-hour employer review window.")
 
     col_w1, col_w2 = st.columns(2)
     with col_w1:
@@ -347,6 +374,9 @@ with tab_worker:
                         data=ix_data,
                     )
                     sig = send_devnet_ix(rpc_url, w_kp, ix)
+                    st.session_state["notifications"].append(
+                        {"stream": str(stream_pk), "claimed_bps": int(claimed_bps), "url": deliverable_url}
+                    )
                     st.success(f"Work proof submitted (48h dispute window opened). Tx: `{sig}`")
                 except Exception as exc:
                     st.error(f"Submission failed: {exc}")

@@ -1,5 +1,5 @@
 """
-AegisPay v3 Batch Payroll Onboarding Helper
+IgrisPay v3 Batch Payroll Onboarding Helper
 Deploys multiple worker PayrollStream PDAs from a CSV or JSON manifest
 with rate-limit-safe confirmation polling and exponential-backoff RPC retries.
 """
@@ -125,7 +125,7 @@ def deploy_stream(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AegisPay v3 Batch Payroll")
+    parser = argparse.ArgumentParser(description="IgrisPay v3 Batch Payroll")
     parser.add_argument("--manifest", required=True, help="Path to CSV or JSON manifest")
     parser.add_argument("--keypair", default=os.getenv("EMPLOYER_KEYPAIR_PATH", ""))
     parser.add_argument("--rpc-url", default=os.getenv("SOLANA_RPC_URL", DEFAULT_RPC_URL))

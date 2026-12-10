@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-AegisPay v3 Sentinel — Autonomous CoinGecko Analyst Agent for Solana Devnet.
+IgrisPay v3 Sentinel — Autonomous CoinGecko Analyst & Layer 2 Escalation Agent for Solana Devnet.
 
 Queries CoinGecko Analyst/Pro API (`x-cg-pro-api-key`) for Solana market & DEX pool
 telemetry, computes a 0-100 Downside Volatility & Liquidity Stress Score, logs
-structured JSON reasoning, and triggers `agent_emergency_release` on Solana Devnet
-with exponential-backoff RPC retries and batch multi-stream scanning (`--scan-all-active`).
+structured JSON reasoning, and triggers `agent_emergency_release` or Layer 2
+uncontested-work auto-advance on Solana Devnet with exponential-backoff RPC retries.
 """
 
 import argparse
@@ -187,12 +187,36 @@ def scan_all_active_streams(
         worker_pk = Pubkey.from_bytes(data[40:72])
         agent_pk = Pubkey.from_bytes(data[72:104])
         crash_threshold_bps = struct.unpack_from("<H", data, 160)[0]
+        verified_work_bps = struct.unpack_from("<H", data, 162)[0]
+        pending_work_bps = struct.unpack_from("<H", data, 164)[0]
+        dispute_window_ends_at = struct.unpack_from("<q", data, 174)[0]
+        disputed = bool(data[182])
         status = data[248]
         # Skip Completed (2) or Cancelled (3) streams
         if status in (2, 3):
             continue
         if agent_pk != agent_kp.pubkey():
             continue
+        now_ts = int(time.time())
+        if (
+            pending_work_bps > verified_work_bps
+            and not disputed
+            and dispute_window_ends_at > 0
+            and now_ts >= dispute_window_ends_at
+            and not dry_run
+        ):
+            try:
+                from qa_sentinel import submit_approve_work_proof  # type: ignore
+
+                adv_sig = submit_approve_work_proof(
+                    str(client._provider.endpoint_uri),
+                    os.getenv("AGENT_KEYPAIR_PATH", ""),
+                    str(item.pubkey),
+                    pending_work_bps,
+                )
+                results.append({"stream": str(item.pubkey), "layer2_auto_advance_tx": adv_sig})
+            except Exception as exc:
+                results.append({"stream": str(item.pubkey), "layer2_error": str(exc)})
         if observed_drawdown_bps < crash_threshold_bps:
             continue
         if dry_run:
@@ -215,7 +239,7 @@ def scan_all_active_streams(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AegisPay v3 Sentinel")
+    parser = argparse.ArgumentParser(description="IgrisPay v3 Sentinel")
     parser.add_argument("--stream", default="", help="Single PayrollStream PDA")
     parser.add_argument("--worker", default="", help="Worker pubkey for single stream")
     parser.add_argument("--scan-all-active", action="store_true", help="Batch scan all active streams")

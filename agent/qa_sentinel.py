@@ -1,5 +1,5 @@
 """
-AegisPay v3 QA Sentinel Agent
+IgrisPay v3 QA Sentinel Agent (Layer 1 Automated Verification)
 Verifies worker deliverables against structured acceptance criteria, enforces
 Authorship & Timestamp Gates and Prompt-Injection Sandboxing, and submits
 `approve_work_proof` on-chain with exponential-backoff RPC retries.
@@ -44,7 +44,7 @@ def fetch_deliverable_content(url: str, timeout: int = 10) -> Tuple[int, str]:
 
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "AegisPay-QA-Sentinel/3.0"},
+        headers={"User-Agent": "IgrisPay-QA-Sentinel/3.0"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -202,7 +202,7 @@ def submit_approve_work_proof(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AegisPay v3 QA Sentinel")
+    parser = argparse.ArgumentParser(description="IgrisPay v3 QA Sentinel")
     parser.add_argument("--stream", required=True, help="PayrollStream PDA pubkey")
     parser.add_argument("--url", default="https://example.com", help="Deliverable URL")
     parser.add_argument("--start-timestamp", type=int, default=0)

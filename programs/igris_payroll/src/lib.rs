@@ -7,7 +7,7 @@ pub const DISPUTE_WINDOW_SECONDS: i64 = 172_800; // 48 hours
 pub const MAX_BPS: u16 = 10_000;
 
 #[program]
-pub mod aegis_payroll {
+pub mod igris_payroll {
     use super::*;
 
     /// Initializes a new PayrollStream PDA and funds the associated SOL vault PDA
@@ -24,18 +24,18 @@ pub mod aegis_payroll {
         auto_hedge_usdc: bool,
         task_spec_hash: [u8; 32],
     ) -> Result<()> {
-        require!(amount_lamports > 0, AegisError::InvalidAmount);
-        require!(crash_threshold_bps > 0, AegisError::InvalidThreshold);
+        require!(amount_lamports > 0, IgrisError::InvalidAmount);
+        require!(crash_threshold_bps > 0, IgrisError::InvalidThreshold);
         require!(
             start_timestamp <= bonus_deadline
                 && bonus_deadline <= unlock_timestamp
                 && unlock_timestamp > start_timestamp,
-            AegisError::InvalidTimeRange
+            IgrisError::InvalidTimeRange
         );
 
         let total_deposit = amount_lamports
             .checked_add(bonus_lamports)
-            .ok_or(AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
 
         let stream = &mut ctx.accounts.stream;
         stream.employer = ctx.accounts.employer.key();
@@ -82,19 +82,19 @@ pub mod aegis_payroll {
         let stream = &mut ctx.accounts.stream;
         require!(
             stream.status == StreamStatus::Active || stream.status == StreamStatus::EarlyReleased,
-            AegisError::StreamNotActive
+            IgrisError::StreamNotActive
         );
         require!(
             claimed_bps > stream.verified_work_bps && claimed_bps <= MAX_BPS,
-            AegisError::InvalidWorkBps
+            IgrisError::InvalidWorkBps
         );
 
         let now = Clock::get()?.unix_timestamp;
-        require!(now >= stream.start_timestamp, AegisError::StreamNotStarted);
+        require!(now >= stream.start_timestamp, IgrisError::StreamNotStarted);
 
         let dispute_ends = now
             .checked_add(DISPUTE_WINDOW_SECONDS)
-            .ok_or(AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
 
         stream.work_proof_hash = proof_hash;
         stream.pending_work_bps = claimed_bps;
@@ -113,17 +113,17 @@ pub mod aegis_payroll {
         let stream = &mut ctx.accounts.stream;
         require!(
             stream.status == StreamStatus::Active || stream.status == StreamStatus::EarlyReleased,
-            AegisError::StreamNotActive
+            IgrisError::StreamNotActive
         );
 
         let signer_key = ctx.accounts.approver.key();
         require!(
             signer_key == stream.employer || signer_key == stream.agent_authority,
-            AegisError::UnauthorizedApprover
+            IgrisError::UnauthorizedApprover
         );
         require!(
             approved_bps <= MAX_BPS && approved_bps >= stream.verified_work_bps,
-            AegisError::InvalidWorkBps
+            IgrisError::InvalidWorkBps
         );
 
         stream.verified_work_bps = approved_bps;
@@ -146,17 +146,17 @@ pub mod aegis_payroll {
         let stream = &mut ctx.accounts.stream;
         require!(
             stream.status == StreamStatus::Active || stream.status == StreamStatus::EarlyReleased,
-            AegisError::StreamNotActive
+            IgrisError::StreamNotActive
         );
         require!(
             stream.pending_work_bps > stream.verified_work_bps,
-            AegisError::NoPendingWorkToDispute
+            IgrisError::NoPendingWorkToDispute
         );
 
         let now = Clock::get()?.unix_timestamp;
         require!(
             now <= stream.dispute_window_ends_at,
-            AegisError::DisputeWindowExpired
+            IgrisError::DisputeWindowExpired
         );
 
         stream.disputed = true;
@@ -173,11 +173,11 @@ pub mod aegis_payroll {
         let stream = &mut ctx.accounts.stream;
         require!(
             stream.status == StreamStatus::Active || stream.status == StreamStatus::EarlyReleased,
-            AegisError::StreamNotActive
+            IgrisError::StreamNotActive
         );
         require!(
             observed_drawdown_bps >= stream.crash_threshold_bps,
-            AegisError::DrawdownBelowThreshold
+            IgrisError::DrawdownBelowThreshold
         );
 
         let now = Clock::get()?.unix_timestamp;
@@ -193,19 +193,19 @@ pub mod aegis_payroll {
             stream.dispute_window_ends_at = 0;
         }
 
-        require!(effective_bps > 0, AegisError::NothingEarnedYet);
+        require!(effective_bps > 0, IgrisError::NothingEarnedYet);
 
         let total_earned_u128 = (stream.amount_lamports as u128)
             .checked_mul(effective_bps as u128)
-            .ok_or(AegisError::MathOverflow)?
+            .ok_or(IgrisError::MathOverflow)?
             .checked_div(MAX_BPS as u128)
-            .ok_or(AegisError::MathOverflow)?;
-        let total_earned = u64::try_from(total_earned_u128).map_err(|_| AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
+        let total_earned = u64::try_from(total_earned_u128).map_err(|_| IgrisError::MathOverflow)?;
 
         let delta = total_earned
             .checked_sub(stream.released_lamports)
-            .ok_or(AegisError::MathOverflow)?;
-        require!(delta > 0, AegisError::NothingNewToRelease);
+            .ok_or(IgrisError::MathOverflow)?;
+        require!(delta > 0, IgrisError::NothingNewToRelease);
 
         let stream_key = stream.key();
         let vault_seeds: &[&[u8]] = &[b"vault", stream_key.as_ref(), &[stream.vault_bump]];
@@ -224,13 +224,13 @@ pub mod aegis_payroll {
         stream.released_lamports = stream
             .released_lamports
             .checked_add(delta)
-            .ok_or(AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
         stream.status = StreamStatus::EarlyReleased;
 
         let retained_lamports = stream
             .amount_lamports
             .checked_sub(stream.released_lamports)
-            .ok_or(AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
 
         emit!(EmergencyPayoutExecuted {
             stream: stream_key,
@@ -255,19 +255,19 @@ pub mod aegis_payroll {
         let stream = &mut ctx.accounts.stream;
         require!(
             stream.status == StreamStatus::Active || stream.status == StreamStatus::EarlyReleased,
-            AegisError::StreamNotActive
+            IgrisError::StreamNotActive
         );
 
         let now = Clock::get()?.unix_timestamp;
         require!(
             stream.verified_work_bps == MAX_BPS || (now >= stream.unlock_timestamp && !stream.disputed),
-            AegisError::FinalPayoutNotReady
+            IgrisError::FinalPayoutNotReady
         );
 
         let unpaid_base = stream
             .amount_lamports
             .checked_sub(stream.released_lamports)
-            .ok_or(AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
 
         let bonus_earned = if stream.bonus_lamports > 0
             && stream.verified_work_bps == MAX_BPS
@@ -281,11 +281,11 @@ pub mod aegis_payroll {
 
         let worker_payout = unpaid_base
             .checked_add(bonus_earned)
-            .ok_or(AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
         let unallocated_bonus = stream
             .bonus_lamports
             .checked_sub(bonus_earned)
-            .ok_or(AegisError::MathOverflow)?;
+            .ok_or(IgrisError::MathOverflow)?;
 
         let stream_key = stream.key();
         let vault_seeds: &[&[u8]] = &[b"vault", stream_key.as_ref(), &[stream.vault_bump]];
@@ -336,7 +336,7 @@ pub mod aegis_payroll {
         let stream = &mut ctx.accounts.stream;
         require!(
             stream.status == StreamStatus::Active || stream.status == StreamStatus::EarlyReleased,
-            AegisError::StreamNotCancellable
+            IgrisError::StreamNotCancellable
         );
 
         let vault_balance = ctx.accounts.vault.lamports();
@@ -567,7 +567,7 @@ pub struct FinalPayoutSettled {
 }
 
 #[error_code]
-pub enum AegisError {
+pub enum IgrisError {
     #[msg("Amount must be greater than zero")]
     InvalidAmount,
     #[msg("Invalid timestamp range")]

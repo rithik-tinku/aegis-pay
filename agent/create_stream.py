@@ -12,7 +12,7 @@ from solders.transaction import Transaction
 def main() -> None:
     load_dotenv()
     rpc_url = os.getenv("SOLANA_RPC_URL", "https://solana.com")
-    program_id = Pubkey.from_string(os.getenv("AEGIS_PROGRAM_ID"))
+    program_id = Pubkey.from_string(os.getenv("IGRIS_PROGRAM_ID") or os.getenv("AEGIS_PROGRAM_ID"))
     keypair_path = os.path.expanduser(os.getenv("AGENT_KEYPAIR_PATH", "~/.config/solana/id.json"))
 
     with open(keypair_path, "r", encoding="utf-8") as f:

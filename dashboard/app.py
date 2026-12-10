@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-IgrisPay v3 Institutional Treasury Console.
+IgrisPay Treasury Console.
 
-Zero-emoji, dark-slate institutional UI for managing autonomous Solana payroll
-streams, CoinGecko Pro crash-protection telemetry, 2-layer QA/Sentinel verification,
-and separate Employer / Worker / Sentinel role-based portals on Solana Devnet.
+Dark-slate console for managing Solana payroll streams, CoinGecko Pro
+crash-protection telemetry, QA/Sentinel verification, and Employer, Worker,
+and Admin views on Solana Devnet.
 """
 
 import hashlib
@@ -29,7 +29,7 @@ from solders.transaction import Transaction
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "agent"))
 
-from aegis_sentinel import (  # noqa: E402
+from igris_sentinel import (  # noqa: E402
     DEFAULT_RPC_URL,
     anchor_discriminator,
     compute_stress_score,
@@ -45,7 +45,7 @@ DEVNET_PROGRAM_ID = "14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH"
 LAMPORTS_PER_SOL = 1_000_000_000
 
 st.set_page_config(
-    page_title="IgrisPay v3 | Institutional Treasury Console",
+    page_title="IgrisPay | Treasury Console",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -66,27 +66,27 @@ html, body, [class*="css"] {
 code, pre, .mono {
     font-family: 'JetBrains Mono', monospace;
 }
-.aegis-card {
+.igris-card {
     background-color: #111827;
     border: 1px solid #1F2937;
     border-radius: 8px;
     padding: 1.15rem 1.25rem;
     margin-bottom: 1rem;
 }
-.aegis-label {
+.igris-label {
     font-size: 0.72rem;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: #9CA3AF;
     margin-bottom: 0.25rem;
 }
-.aegis-value {
+.igris-value {
     font-family: 'JetBrains Mono', monospace;
     font-size: 1.45rem;
     font-weight: 600;
     color: #F9FAFB;
 }
-.aegis-sub {
+.igris-sub {
     font-size: 0.78rem;
     color: #6B7280;
     margin-top: 0.25rem;
@@ -116,8 +116,8 @@ st.markdown(
     """
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1F2937;padding-bottom:0.85rem;margin-bottom:1.25rem;">
         <div>
-            <div style="font-size:1.4rem;font-weight:700;color:#F9FAFB;letter-spacing:-0.02em;">IGRISPAY v3</div>
-            <div style="font-size:0.82rem;color:#9CA3AF;">Autonomous Milestone-Verified Payroll &amp; Crash-Protection Protocol | Solana Devnet</div>
+            <div style="font-size:1.4rem;font-weight:700;color:#F9FAFB;letter-spacing:-0.02em;">IGRISPAY</div>
+            <div style="font-size:0.82rem;color:#9CA3AF;">Milestone-Verified Payroll &amp; Crash-Protection Protocol | Solana Devnet</div>
         </div>
         <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.75rem;color:#9CA3AF;">
             <div>PROGRAM: 14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH</div>
@@ -131,13 +131,27 @@ st.markdown(
 # Role Switcher & Saved Keypair Profile
 if "notifications" not in st.session_state:
     st.session_state["notifications"] = []
+if "active_section" not in st.session_state:
+    st.session_state["active_section"] = "Employer Onboarding & Batch Payroll"
+
+ROLE_OPTIONS = ["Employer", "Worker", "Admin"]
+SECTIONS = [
+    "Employer Onboarding & Batch Payroll",
+    "Worker Deliverable & Payday Portal",
+    "Sentinel & Risk Controls",
+]
+ROLE_ACTION_ACCESS = {
+    "Employer": {"Employer Onboarding & Batch Payroll"},
+    "Worker": {"Worker Deliverable & Payday Portal"},
+    "Admin": set(SECTIONS),
+}
 
 role_col1, role_col2 = st.columns([1, 2])
 with role_col1:
     active_role = st.selectbox(
-        "Active Account Role",
-        ["Employer", "Worker", "Sentinel / Admin"],
-        help="Switch between Employer, Worker, and Sentinel views.",
+        "Active Role",
+        ROLE_OPTIONS,
+        help="Switch between Employer, Worker, and Admin.",
     )
 with role_col2:
     with st.expander("What is a Keypair JSON Path? (Wallet Setup Guide)", expanded=False):
@@ -189,51 +203,66 @@ source_label = (
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     st.markdown(
-        f'<div class="aegis-card"><div class="aegis-label">SOL Spot Price</div>'
-        f'<div class="aegis-value">${telemetry.get("sol_price_usd", 0.0):,.2f}</div>'
-        f'<div class="aegis-sub">Feed: {source_label}</div></div>',
+        f'<div class="igris-card"><div class="igris-label">SOL Spot Price</div>'
+        f'<div class="igris-value">${telemetry.get("sol_price_usd", 0.0):,.2f}</div>'
+        f'<div class="igris-sub">Feed: {source_label}</div></div>',
         unsafe_allow_html=True,
     )
 with c2:
     st.markdown(
-        f'<div class="aegis-card"><div class="aegis-label">24h Market Drawdown</div>'
-        f'<div class="aegis-value">{telemetry.get("price_change_24h_pct", 0.0):+.2f}%</div>'
-        f'<div class="aegis-sub">{dd_bps / 100:.2f}% ({dd_bps} bps) observed</div></div>',
+        f'<div class="igris-card"><div class="igris-label">24h Market Drawdown</div>'
+        f'<div class="igris-value">{telemetry.get("price_change_24h_pct", 0.0):+.2f}%</div>'
+        f'<div class="igris-sub">{dd_bps / 100:.2f}% ({dd_bps} bps) observed</div></div>',
         unsafe_allow_html=True,
     )
 with c3:
     st.markdown(
-        f'<div class="aegis-card"><div class="aegis-label">Liquidity Stress Score</div>'
-        f'<div class="aegis-value">{stress_score} / 100</div>'
-        f'<div class="aegis-sub">Threshold-gated release</div></div>',
+        f'<div class="igris-card"><div class="igris-label">Liquidity Stress Score</div>'
+        f'<div class="igris-value">{stress_score} / 100</div>'
+        f'<div class="igris-sub">Threshold-gated release</div></div>',
         unsafe_allow_html=True,
     )
 with c4:
     st.markdown(
-        '<div class="aegis-card"><div class="aegis-label">Dispute Window</div>'
-        '<div class="aegis-value">48 Hours</div>'
-        '<div class="aegis-sub">Optimistic auto-vesting (172,800s)</div></div>',
+        '<div class="igris-card"><div class="igris-label">Dispute Window</div>'
+        '<div class="igris-value">48 Hours</div>'
+        '<div class="igris-sub">Optimistic auto-vesting (172,800s)</div></div>',
         unsafe_allow_html=True,
     )
 
 st.markdown("### Self-Serve Operations Console")
 
-tab_employer, tab_worker, tab_sentinel = st.tabs(
-    [
-        "1. Employer Onboarding & Batch Payroll",
-        "2. Worker Deliverable & Payday Portal",
-        "3. Sentinel & Risk Controls",
-    ]
-)
+# Unified Top Navigation Bar
+nav_cols = st.columns(len(SECTIONS))
+for idx, section_name in enumerate(SECTIONS):
+    is_current = st.session_state["active_section"] == section_name
+    if nav_cols[idx].button(
+        section_name,
+        key=f"nav_{idx}",
+        use_container_width=True,
+        type="primary" if is_current else "secondary",
+    ):
+        st.session_state["active_section"] = section_name
+        st.rerun()
 
-with tab_employer:
+active_section = st.session_state["active_section"]
+can_act = active_section in ROLE_ACTION_ACCESS[active_role]
+access_badge = "Actionable" if can_act else "Read-Only"
+st.caption(f"Active Role: **{active_role}** | Current Section: **{active_section}** | Access: **{access_badge}**")
+if not can_act:
+    st.info(
+        f"Viewing **{active_section}** in read-only mode as **{active_role}**. "
+        f"Switch to an authorized role or **Admin** to submit transactions here."
+    )
+
+if active_section == "Employer Onboarding & Batch Payroll":
     if st.session_state["notifications"]:
         st.markdown("#### Employer Notifications")
         for note in st.session_state["notifications"]:
             st.info(
                 f"Worker submitted deliverable for stream `{note['stream']}`: "
                 f"**{note['claimed_bps']} bps ({note['claimed_bps'] / 100:.1f}%)** — `{note['url']}`. "
-                f"Review & approve in **3. Sentinel & Risk Controls**."
+                f"Review and approve in **Sentinel & Risk Controls**."
             )
     st.markdown("#### Create Escrow Payroll Stream")
     col_a, col_b = st.columns(2)
@@ -276,13 +305,13 @@ with tab_employer:
 
     task_spec_text = st.text_area(
         "Plain-English Task Specification",
-        value="Implement Anchor v3 instructions.\nPass all 8 LiteSVM security tests.\nDeploy Devnet dashboard.",
+        value="Implement Anchor payroll instructions.\nPass all 8 LiteSVM security tests.\nDeploy Devnet dashboard.",
         height=100,
     )
     spec_preview = decompose_job_spec(task_spec_text)
     st.caption(f"Deterministic `task_spec_hash`: `{spec_preview['task_spec_hash']}` ({len(spec_preview['criteria'])} criteria, {spec_preview['total_bps']} bps)")
 
-    if st.button("Deploy Payroll Stream on Devnet", type="primary"):
+    if st.button("Deploy Payroll Stream on Devnet", type="primary", disabled=not can_act):
         if not emp_kp_path or not worker_pubkey_str or not agent_pubkey_str:
             st.error("Provide Employer Keypair Path, Worker Pubkey, and Agent Authority Pubkey.")
         else:
@@ -334,7 +363,7 @@ with tab_employer:
             except Exception as exc:
                 st.error(f"Deployment failed: {exc}")
 
-with tab_worker:
+elif active_section == "Worker Deliverable & Payday Portal":
     st.markdown("#### Submit Deliverable Proof & Claim Payout")
     w_kp_path = st.text_input("Worker Keypair JSON Path", value="", key="worker_kp_path")
     w_stream_pk = st.text_input("PayrollStream PDA", value="", key="worker_stream_pk")
@@ -356,7 +385,7 @@ with tab_worker:
 
     col_w1, col_w2 = st.columns(2)
     with col_w1:
-        if st.button("Submit Work Proof"):
+        if st.button("Submit Work Proof", disabled=not can_act):
             if not w_kp_path or not w_stream_pk:
                 st.error("Provide Worker Keypair Path and PayrollStream PDA.")
             else:
@@ -382,7 +411,7 @@ with tab_worker:
                     st.error(f"Submission failed: {exc}")
 
     with col_w2:
-        if st.button("Claim Remaining / Final Payout"):
+        if st.button("Claim Remaining / Final Payout", disabled=not can_act):
             if not w_kp_path or not w_stream_pk or not w_employer_pk:
                 st.error("Provide Worker Keypair Path, PayrollStream PDA, and Employer Pubkey.")
             else:
@@ -407,7 +436,7 @@ with tab_worker:
                 except Exception as exc:
                     st.error(f"Claim failed: {exc}")
 
-with tab_sentinel:
+elif active_section == "Sentinel & Risk Controls":
     st.markdown("#### Sentinel Crash Evaluation, QA Approval & Dispute Controls")
     s_kp_path = st.text_input("Signer Keypair JSON Path (Agent or Employer)", value="", key="sent_kp_path")
     s_stream_pk = st.text_input("Target PayrollStream PDA", value="", key="sent_stream_pk")
@@ -432,12 +461,12 @@ with tab_sentinel:
 
     col_s1, col_s2, col_s3, col_s4 = st.columns(4)
     with col_s1:
-        if st.button("Run QA Verification"):
+        if st.button("Run QA Verification", disabled=not can_act):
             ok, msg = verify_authorship_and_timestamp(int(time.time()), 0, "11111111111111111111111111111111", None)
             res = evaluate_deliverable(qa_url, spec_preview["criteria"], simulate_score_bps=int(qa_sim_bps))
             st.json({"gate": msg, "evaluation": res})
     with col_s2:
-        if st.button("Approve Work Proof (On-Chain)"):
+        if st.button("Approve Work Proof (On-Chain)", disabled=not can_act):
             if not s_kp_path or not s_stream_pk:
                 st.error("Provide Signer Keypair Path and Target PayrollStream PDA.")
             else:
@@ -458,7 +487,7 @@ with tab_sentinel:
                 except Exception as exc:
                     st.error(f"Approval failed: {exc}")
     with col_s3:
-        if st.button("Raise Dispute / Cancel Stream"):
+        if st.button("Raise Dispute / Cancel Stream", disabled=not can_act):
             if not s_kp_path or not s_stream_pk:
                 st.error("Provide Employer Keypair Path and Target PayrollStream PDA.")
             else:
@@ -483,7 +512,7 @@ with tab_sentinel:
 
     with st.expander("Emergency Release (Devnet)", expanded=False):
         s_worker_pk = st.text_input("Worker Pubkey (for Emergency Release)", value="", key="sent_worker_pk")
-        if st.button("Execute Emergency Release", type="primary"):
+        if st.button("Execute Emergency Release", type="primary", disabled=not can_act):
             if not s_kp_path or not s_stream_pk or not s_worker_pk:
                 st.error("Provide Agent Keypair Path, Target PayrollStream PDA, and Worker Pubkey.")
             else:
@@ -518,6 +547,6 @@ with st.expander("Security Threat Model & Multi-Tenant Scale"):
         - **Monotonic Payout Accounting**: `delta = total_earned.checked_sub(released_lamports)` prevents replay drains across multiple `agent_emergency_release` calls.
         - **48-Hour Optimistic Dispute Window**: Worker submissions open a `172,800s` window; employers can call `raise_dispute` to freeze auto-vesting.
         - **Authorship & Timestamp Gates + Prompt-Injection Sandboxing**: `qa_sentinel.py` rejects pre-stream timestamps and isolates untrusted deliverable text inside `<untrusted_deliverable>` XML delimiters.
-        - **Multi-Tenant Batch Scanning**: `aegis_sentinel.py --scan-all-active` polls CoinGecko once and evaluates 50+ active `PayrollStream` PDAs with exponential-backoff RPC retries.
+        - **Multi-Tenant Batch Scanning**: `igris_sentinel.py --scan-all-active` polls CoinGecko once and evaluates 50+ active `PayrollStream` PDAs with exponential-backoff RPC retries.
         """
     )

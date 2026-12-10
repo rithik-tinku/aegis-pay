@@ -1,5 +1,5 @@
 """
-IgrisPay v3 Spec Agent
+IgrisPay Spec Agent
 Decomposes a plain-English job description into structured acceptance criteria
 with basis-point weights summing to 10000 and computes a deterministic SHA-256 task_spec_hash.
 """
@@ -56,7 +56,7 @@ def decompose_job_spec(description: str) -> Dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="IgrisPay v3 Spec Agent")
+    parser = argparse.ArgumentParser(description="IgrisPay Spec Agent")
     parser.add_argument("--spec", required=True, help="Plain-English job description")
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args()

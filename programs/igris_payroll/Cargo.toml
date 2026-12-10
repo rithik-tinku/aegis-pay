@@ -1,5 +1,5 @@
 [package]
-name = "aegis_payrollroll"
+name = "igris_payroll"
 version = "0.1.0"
 description = "Created with Anchor"
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 
 [lib]
 crate-type = ["cdylib", "lib"]
-name = "aegis_payroll"
+name = "igris_payroll"
 
 [features]
 default = []

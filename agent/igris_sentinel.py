@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-IgrisPay v3 Sentinel — Autonomous CoinGecko Analyst & Layer 2 Escalation Agent for Solana Devnet.
+IgrisPay Sentinel — CoinGecko Market Telemetry & Escalation Agent for Solana Devnet.
 
 Queries CoinGecko Analyst/Pro API (`x-cg-pro-api-key`) for Solana market & DEX pool
 telemetry, computes a 0-100 Downside Volatility & Liquidity Stress Score, logs
@@ -239,13 +239,13 @@ def scan_all_active_streams(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="IgrisPay v3 Sentinel")
+    parser = argparse.ArgumentParser(description="IgrisPay Sentinel")
     parser.add_argument("--stream", default="", help="Single PayrollStream PDA")
     parser.add_argument("--worker", default="", help="Worker pubkey for single stream")
     parser.add_argument("--scan-all-active", action="store_true", help="Batch scan all active streams")
     parser.add_argument("--simulate-crash-bps", type=int, default=None)
     parser.add_argument("--rpc-url", default=os.getenv("SOLANA_RPC_URL", DEFAULT_RPC_URL))
-    parser.add_argument("--program-id", default=os.getenv("AEGIS_PROGRAM_ID", DEFAULT_PROGRAM_ID))
+    parser.add_argument("--program-id", default=os.getenv("IGRIS_PROGRAM_ID") or os.getenv("AEGIS_PROGRAM_ID", DEFAULT_PROGRAM_ID))
     parser.add_argument("--keypair", default=os.getenv("AGENT_KEYPAIR_PATH", ""))
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

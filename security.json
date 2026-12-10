@@ -1,5 +1,5 @@
 {
-  "name": "aegis-pay",
+  "name": "igris-pay",
   "logo": "https://solana.com/src/img/branding/solanaLogoMark.png",
   "description": "A fresh Anchor program!",
   "notification": "Remember to review and publish this metadata with `anchor program deploy --security-metadata` once the contents are accurate.",

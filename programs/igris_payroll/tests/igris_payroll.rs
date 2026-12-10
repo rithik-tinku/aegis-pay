@@ -6,13 +6,13 @@ use solana_message::{Instruction, Message};
 use solana_signer::Signer;
 use solana_transaction::Transaction;
 
-use aegis_payroll::{accounts, instruction, PayrollStream, StreamStatus};
+use igris_payroll::{accounts, instruction, PayrollStream, StreamStatus};
 
 const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 const SYSTEM_PROGRAM_ID: Pubkey = Pubkey::new_from_array([0u8; 32]);
 
 fn program_id() -> Pubkey {
-    Pubkey::new_from_array(aegis_payroll::ID.to_bytes())
+    Pubkey::new_from_array(igris_payroll::ID.to_bytes())
 }
 
 fn to_svm_pubkey(pk: anchor_lang::prelude::Pubkey) -> Pubkey {
@@ -23,10 +23,10 @@ fn setup_svm() -> LiteSVM {
     let mut svm = LiteSVM::new();
     let so_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../target/deploy/aegis_payroll.so"
+        "/../../target/deploy/igris_payroll.so"
     );
     svm.add_program_from_file(program_id(), so_path)
-        .expect("Failed to load aegis_payroll.so; run `anchor build` first");
+        .expect("Failed to load igris_payroll.so; run `anchor build` first");
     svm
 }
 

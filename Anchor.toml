@@ -7,7 +7,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-aegis_payroll = "14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH"
+igris_payroll = "14USbwXUXPVBrmbUmXq1nmxJB1TW4VqeASdwromDuEZH"
 
 [provider]
 cluster = "localnet"

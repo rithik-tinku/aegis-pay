@@ -1,5 +1,5 @@
 """
-IgrisPay v3 QA Sentinel Agent (Layer 1 Automated Verification)
+IgrisPay QA Sentinel Agent (Automated Deliverable Verification)
 Verifies worker deliverables against structured acceptance criteria, enforces
 Authorship & Timestamp Gates and Prompt-Injection Sandboxing, and submits
 `approve_work_proof` on-chain with exponential-backoff RPC retries.
@@ -75,7 +75,7 @@ def verify_authorship_and_timestamp(
     Enforces Authorship & Timestamp Gate:
     1. Commit/submission timestamp must be >= stream start_timestamp.
     2. When `proof_challenge_sig` is provided, verifies the Base58 Ed25519 signature
-       against `worker_pubkey` over `aegispay:v3:work-proof:{worker_pubkey}:{commit_timestamp}`.
+       against `worker_pubkey` over `igrispay:v3:work-proof:{worker_pubkey}:{commit_timestamp}`.
     """
     if commit_timestamp < start_timestamp:
         return False, (
@@ -89,7 +89,7 @@ def verify_authorship_and_timestamp(
 
             pk = Pubkey.from_string(worker_pubkey)
             sig = Signature.from_string(proof_challenge_sig.strip())
-            challenge_msg = f"aegispay:v3:work-proof:{worker_pubkey}:{commit_timestamp}".encode("utf-8")
+            challenge_msg = f"igrispay:v3:work-proof:{worker_pubkey}:{commit_timestamp}".encode("utf-8")
             if not sig.verify(pk, challenge_msg):
                 return False, f"Authorship gate failed: Ed25519 signature mismatch for {worker_pubkey}"
         except Exception as exc:
@@ -202,7 +202,7 @@ def submit_approve_work_proof(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="IgrisPay v3 QA Sentinel")
+    parser = argparse.ArgumentParser(description="IgrisPay QA Sentinel")
     parser.add_argument("--stream", required=True, help="PayrollStream PDA pubkey")
     parser.add_argument("--url", default="https://example.com", help="Deliverable URL")
     parser.add_argument("--start-timestamp", type=int, default=0)

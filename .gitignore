@@ -16,3 +16,4 @@ __pycache__/
 *.pyc
 *.json
 worker_wallet.json
+demo_wallets/

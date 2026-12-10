@@ -182,11 +182,15 @@ def scan_all_active_streams(
     results: List[Dict[str, Any]] = []
     for item in resp.value:
         data = bytes(item.account.data)
-        if len(data) < 8 + 32 * 3 + 8 * 3 + 8 * 3 + 2:
+        if len(data) < 251:
             continue
         worker_pk = Pubkey.from_bytes(data[40:72])
         agent_pk = Pubkey.from_bytes(data[72:104])
-        crash_threshold_bps = struct.unpack_from("<H", data, 152)[0]
+        crash_threshold_bps = struct.unpack_from("<H", data, 160)[0]
+        status = data[248]
+        # Skip Completed (2) or Cancelled (3) streams
+        if status in (2, 3):
+            continue
         if agent_pk != agent_kp.pubkey():
             continue
         if observed_drawdown_bps < crash_threshold_bps:

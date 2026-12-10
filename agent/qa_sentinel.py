@@ -74,15 +74,26 @@ def verify_authorship_and_timestamp(
     """
     Enforces Authorship & Timestamp Gate:
     1. Commit/submission timestamp must be >= stream start_timestamp.
-    2. Signed worker proof challenge must be present (non-empty) when enforced.
+    2. When `proof_challenge_sig` is provided, verifies the Base58 Ed25519 signature
+       against `worker_pubkey` over `aegispay:v3:work-proof:{worker_pubkey}:{commit_timestamp}`.
     """
     if commit_timestamp < start_timestamp:
         return False, (
             f"Timestamp gate failed: commit_timestamp ({commit_timestamp}) "
             f"< start_timestamp ({start_timestamp})"
         )
-    if proof_challenge_sig is not None and len(proof_challenge_sig.strip()) < 8:
-        return False, f"Authorship gate failed: invalid proof signature for {worker_pubkey}"
+    if proof_challenge_sig is not None:
+        try:
+            from solders.pubkey import Pubkey  # type: ignore
+            from solders.signature import Signature  # type: ignore
+
+            pk = Pubkey.from_string(worker_pubkey)
+            sig = Signature.from_string(proof_challenge_sig.strip())
+            challenge_msg = f"aegispay:v3:work-proof:{worker_pubkey}:{commit_timestamp}".encode("utf-8")
+            if not sig.verify(pk, challenge_msg):
+                return False, f"Authorship gate failed: Ed25519 signature mismatch for {worker_pubkey}"
+        except Exception as exc:
+            return False, f"Authorship gate failed: invalid signature/pubkey ({exc})"
     return True, "Authorship & timestamp gates passed"
 
 

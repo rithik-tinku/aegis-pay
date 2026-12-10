@@ -158,20 +158,28 @@ if "telemetry" not in st.session_state:
 
 telemetry: Dict[str, Any] = st.session_state["telemetry"]
 dd_bps, stress_score = compute_stress_score(telemetry)
+raw_source = telemetry.get("source", "coingecko")
+source_label = (
+    "Live (CoinGecko Pro API)"
+    if raw_source == "coingecko-pro-api"
+    else "Simulated Baseline (No API Key)"
+    if raw_source == "simulated-baseline"
+    else "Fallback (Offline Estimate)"
+)
 
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     st.markdown(
         f'<div class="aegis-card"><div class="aegis-label">SOL Spot Price</div>'
         f'<div class="aegis-value">${telemetry.get("sol_price_usd", 0.0):,.2f}</div>'
-        f'<div class="aegis-sub">Source: {telemetry.get("source", "coingecko")}</div></div>',
+        f'<div class="aegis-sub">Feed: {source_label}</div></div>',
         unsafe_allow_html=True,
     )
 with c2:
     st.markdown(
-        f'<div class="aegis-card"><div class="aegis-label">24h Drawdown</div>'
+        f'<div class="aegis-card"><div class="aegis-label">24h Market Drawdown</div>'
         f'<div class="aegis-value">{telemetry.get("price_change_24h_pct", 0.0):+.2f}%</div>'
-        f'<div class="aegis-sub">{dd_bps} bps observed</div></div>',
+        f'<div class="aegis-sub">{dd_bps / 100:.2f}% ({dd_bps} bps) observed</div></div>',
         unsafe_allow_html=True,
     )
 with c3:
@@ -225,8 +233,19 @@ with tab_employer:
         base_sol = st.number_input("Base Escrow (SOL)", min_value=0.01, value=1.0, step=0.1)
         bonus_sol = st.number_input("Early Completion Bonus (SOL)", min_value=0.0, value=0.2, step=0.05)
         duration_days = st.number_input("Duration (Days)", min_value=1, value=30, step=1)
-        crash_threshold_bps = st.number_input("Crash Threshold (bps)", min_value=100, value=1500, step=100)
-        auto_hedge_usdc = st.checkbox("Auto-Hedge Payouts to USDC", value=True)
+        crash_threshold_bps = st.number_input(
+            "Crash Protection Threshold (bps)",
+            min_value=100,
+            value=1500,
+            step=100,
+            help="Market drop required to trigger emergency pro-rata release (100 bps = 1%).",
+        )
+        st.caption(f"Equivalent: **{crash_threshold_bps / 100:.1f}%** market drop ({crash_threshold_bps} bps)")
+        auto_hedge_usdc = st.checkbox(
+            "Auto-Hedge Payouts to USDC",
+            value=True,
+            help="Flags emergency payouts for downstream USDC stablecoin routing.",
+        )
 
     task_spec_text = st.text_area(
         "Plain-English Task Specification",
@@ -293,8 +312,20 @@ with tab_worker:
     w_kp_path = st.text_input("Worker Keypair JSON Path", value="", key="worker_kp_path")
     w_stream_pk = st.text_input("PayrollStream PDA", value="", key="worker_stream_pk")
     w_employer_pk = st.text_input("Employer Pubkey (for final claim)", value="", key="worker_emp_pk")
-    deliverable_url = st.text_input("Deliverable URL or Commit Hash", value="https://github.com/org/repo/pull/1")
-    claimed_bps = st.slider("Claimed Completion (bps)", min_value=500, max_value=10000, value=10000, step=500)
+    deliverable_url = st.text_input(
+        "Deliverable URL or Commit Hash",
+        value="https://github.com/org/repo/pull/1",
+        help="Link to your completed work (GitHub PR, live URL, or commit hash).",
+    )
+    claimed_bps = st.slider(
+        "Claimed Completion (bps)",
+        min_value=500,
+        max_value=10000,
+        value=10000,
+        step=500,
+        help="Percentage of total milestone work completed (10000 bps = 100%).",
+    )
+    st.caption(f"Claiming **{claimed_bps / 100:.0f}%** ({claimed_bps} bps) of total milestone work. Submitting opens a 48-hour employer review window.")
 
     col_w1, col_w2 = st.columns(2)
     with col_w1:
@@ -350,14 +381,29 @@ with tab_sentinel:
     st.markdown("#### Sentinel Crash Evaluation, QA Approval & Dispute Controls")
     s_kp_path = st.text_input("Signer Keypair JSON Path (Agent or Employer)", value="", key="sent_kp_path")
     s_stream_pk = st.text_input("Target PayrollStream PDA", value="", key="sent_stream_pk")
-    sim_crash_bps = st.number_input("Simulated Crash Drawdown (bps)", min_value=0, value=2000, step=100)
+    sim_crash_bps = st.number_input(
+        "Simulated Crash Drawdown (bps)",
+        min_value=0,
+        value=2000,
+        step=100,
+        help="Simulated market drop in basis points (2000 bps = 20%).",
+    )
+    st.caption(f"Simulated crash: **{sim_crash_bps / 100:.1f}%** ({sim_crash_bps} bps)")
     qa_url = st.text_input("QA Deliverable URL", value="https://example.com", key="qa_url")
-    qa_sim_bps = st.number_input("QA Simulated Score (bps)", min_value=0, max_value=10000, value=10000, step=500)
+    qa_sim_bps = st.number_input(
+        "QA Simulated Score (bps)",
+        min_value=0,
+        max_value=10000,
+        value=10000,
+        step=500,
+        help="Verified completion score to approve on-chain (10000 bps = 100%).",
+    )
+    st.caption(f"QA approval score: **{qa_sim_bps / 100:.0f}%** ({qa_sim_bps} bps)")
 
-    col_s1, col_s2, col_s3 = st.columns(3)
+    col_s1, col_s2, col_s3, col_s4 = st.columns(4)
     with col_s1:
         if st.button("Run QA Verification"):
-            ok, msg = verify_authorship_and_timestamp(int(time.time()), 0, "worker", "valid_sig")
+            ok, msg = verify_authorship_and_timestamp(int(time.time()), 0, "11111111111111111111111111111111", None)
             res = evaluate_deliverable(qa_url, spec_preview["criteria"], simulate_score_bps=int(qa_sim_bps))
             st.json({"gate": msg, "evaluation": res})
     with col_s2:
@@ -404,6 +450,37 @@ with tab_sentinel:
                     st.success(f"Stream cancelled and vault reclaimed. Tx: `{sig}`")
                 except Exception as exc:
                     st.error(f"Cancel failed: {exc}")
+
+    with st.expander("Emergency Release (Devnet)", expanded=False):
+        s_worker_pk = st.text_input("Worker Pubkey (for Emergency Release)", value="", key="sent_worker_pk")
+        if st.button("Execute Emergency Release", type="primary"):
+            if not s_kp_path or not s_stream_pk or not s_worker_pk:
+                st.error("Provide Agent Keypair Path, Target PayrollStream PDA, and Worker Pubkey.")
+            else:
+                try:
+                    agent_kp = load_keypair_from_path(s_kp_path)
+                    stream_pk = Pubkey.from_string(s_stream_pk.strip())
+                    worker_pk = Pubkey.from_string(s_worker_pk.strip())
+                    vault_pk, _ = Pubkey.find_program_address([b"vault", bytes(stream_pk)], program_id)
+                    ix_data = (
+                        anchor_discriminator("agent_emergency_release")
+                        + struct.pack("<HB", int(sim_crash_bps), int(stress_score))
+                    )
+                    ix = Instruction(
+                        program_id=program_id,
+                        accounts=[
+                            AccountMeta(pubkey=agent_kp.pubkey(), is_signer=True, is_writable=False),
+                            AccountMeta(pubkey=worker_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=stream_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=vault_pk, is_signer=False, is_writable=True),
+                            AccountMeta(pubkey=SYSTEM_PROGRAM_ID, is_signer=False, is_writable=False),
+                        ],
+                        data=ix_data,
+                    )
+                    sig = send_devnet_ix(rpc_url, agent_kp, ix)
+                    st.success(f"Emergency release executed at {sim_crash_bps} bps. Tx: `{sig}`")
+                except Exception as exc:
+                    st.error(f"Emergency release failed: {exc}")
 
 with st.expander("Security Threat Model & Multi-Tenant Scale"):
     st.markdown(
